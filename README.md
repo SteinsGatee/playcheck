@@ -1,52 +1,77 @@
-# Playcheck · HTML5 游戏发布检查
+[![Playcheck](banner.svg)](playcheck.py)
 
-本地能玩，上传后却有一张图不见了？Playcheck 在打包前检查目录，打包后直接读 ZIP，用文件名和行号告诉你哪条引用出了问题。
+**本地能玩，上传后却少一张图？** Playcheck 在发布前检查 HTML5 游戏的目录或 ZIP，告诉你哪个文件的第几行有问题，以及该怎么改。
 
-**Python 3.9+** · 仅标准库 · 无需联网 · 不运行游戏代码或解压到磁盘
+Check an HTML5 game before you publish it. Playcheck names the file, the line and the fix.
 
-## 快速开始
+[![tests](https://github.com/SteinsGatee/playcheck/actions/workflows/test.yml/badge.svg)](https://github.com/SteinsGatee/playcheck/actions/workflows/test.yml) · [English](README.en.md)
 
-把 [playcheck.py](https://raw.githubusercontent.com/SteinsGatee/playcheck/main/playcheck.py) 下载到项目目录。根据手头的文件选一条命令。
+## 开始使用
+
+只有一个文件，需要 Python 3.9 以上，不用安装其他东西。
 
 ```sh
-python3 playcheck.py dist/
+curl -O https://raw.githubusercontent.com/SteinsGatee/playcheck/main/playcheck.py
 python3 playcheck.py game.zip
 ```
 
-例如，入口写了 `<img src="Hero.png">`，打包的文件却叫 `hero.png`。在区分大小写的服务器上，这张图就会消失。
-
 ```text
-Playcheck · game.zip
+Playcheck · game.zip · 9 个文件，4.5 MB
 ERROR index.html:7 大小写不符 Hero.png → hero.png
-ERROR ui/main.css:3 缺少 ui/bg.png
+ERROR js/main.js:2 缺少 js/gull.js
+ERROR ui/main.css:3 缺少 ui/bg.png，包里有 bg.png，可改成 ../bg.png
 WARN  index.html:8 依赖包外资源 cdn.example
-FAIL · 2 个错误 · 1 个提示
+WARN  多余的开发文件 .DS_Store, __MACOSX，1 个，6.0 KB
+FAIL · 3 个错误 · 2 个提示
 ```
 
-| 检查结果 | 如何处理 |
-| --- | --- |
-| 根目录缺少入口，发现 `dist/index.html` | 进入 `dist` 后把内容压缩到新包，避免多套一层目录。 |
-| `index.html:7` 大小写不符 | 找到第 7 行，把图片引用改成与包内文件名完全一致。 |
-| `ui/main.css:3` 缺少图片 | CSS 中的相对路径以样式表目录为起点。若图片放在根目录，应改成 `../bg.png`。 |
-| 包外资源、根路径、仅大小写不同的文件 | 确认断网、部署到子目录或切换操作系统时仍能正常读取。 |
+目录和 ZIP 都能查。ZIP 直接读取，不解压到磁盘。不运行游戏代码，也不联网。
 
-## 加入发布流程
+## 检查什么
 
-命令返回 `0` 表示通过（允许提示），`1` 表示发现打包错误，`2` 表示参数有误或无法读取发布包。可以直接用于 CI。
+| 类别 | 内容 |
+| :-- | :-- |
+| 入口 | 根目录要有 `index.html`。多套了一层目录时会指出来 |
+| 资源 | HTML、CSS、内联样式、响应式图片、网页清单里的图标 |
+| JS 模块 | `import`、`export … from`、`import()`、`new URL(…, import.meta.url)`，以及 importmap |
+| 大小写 | `Hero.png` 和 `hero.png` 在 Windows 和 macOS 上通常能通用，在多数服务器上不行 |
+| 误打包 | `.git`、`node_modules`、source map、工程源文件、`.env` 和私钥 |
+| 包外依赖 | CDN 链接，以及放进子目录后会失效的 `/` 开头路径 |
+
+拼接出来的文件名要到运行时才知道，静态检查看不到，仍然需要在浏览器里试玩一遍。
+
+## 选项
+
+| 选项 | 作用 |
+| :-- | :-- |
+| `--itch` | 同时检查 [itch.io 的上传限制](https://itch.io/docs/creators/html5)：1,000 个文件、解压后 500 MB、单个文件 200 MB、路径 240 个字符 |
+| `--unused` | 列出名字没有出现在任何文本里的文件，帮你给包瘦身 |
+| `--html report.html` | 另存一份网页报告 |
+| `--json` | 输出 JSON，方便接入其他工具 |
+| `--lang zh` / `--lang en` | 输出语言，默认跟随系统 |
+
+[![网页报告，列出必须修的 3 处和最大的文件](preview.png)](preview.png)
+
+## 放进发布流程
+
+返回值 `0` 表示通过（允许有提示），`1` 表示有错误，`2` 表示读不了这个包。
 
 ```sh
-python3 playcheck.py dist/ &&
-  (cd dist && zip -qr ../game.zip .) &&
-  python3 playcheck.py game.zip
+python3 playcheck.py dist/ && (cd dist && zip -qr ../game.zip .) && python3 playcheck.py game.zip --itch
 ```
 
-## 检查范围
+在 GitHub Actions 里，问题会直接标在对应的代码行上。
 
-- 检查入口、非法路径和 ZIP 重复条目。目录扫描跳过符号链接。
-- 检查 HTML 中的 `src`、`poster`、`img/source` 的 `srcset`、样式表、图标和预加载资源。报告中的 HTML 行号指向标签开始的位置。
-- 检查常见的 CSS `url()` 与 `@import`，包括内联样式。识别百分号编码、版本查询参数和片段标识符。
-- 适用于 UTF-8 静态包，按当前文件解析相对路径。自定义 `<base>`、动态加载、JS 模块依赖和服务器重写规则需要在浏览器里另测。
+```yaml
+- uses: actions/checkout@v7
+- uses: SteinsGatee/playcheck@main
+  with:
+    path: dist
+    args: --itch
+```
 
-## 验证
+## 测试
 
-在仓库根目录执行 `python3 -B -m unittest -v`。用例涵盖目录与 ZIP 结果一致性、中文路径、响应式图片、行号、重复条目和退出码。
+```sh
+python3 -m unittest -v
+```
